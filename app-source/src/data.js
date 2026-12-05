@@ -2,7 +2,7 @@ export const SNAPSHOT_DATE = '2026-10-02'
 export const SNAPSHOT_LABEL = '2 Oct 2026'
 export const OTHER_COMPLETED = 3
 export const EPADS_SEED_ID = 'epads-2026-12-05'
-export const BASELINE_LABEL = '2 Oct 2026 + ePADS 23 Nov–2 Dec 2026'
+export const BASELINE_LABEL = '2 Oct 2026 + ePADS 23 Nov–5 Dec 2026'
 
 export const SECTIONS = [
   'Bedside basics & monitoring',
@@ -86,7 +86,18 @@ export const VITALS_RELOCATE = {
   supervisor: 'Consultant',
 }
 
-export const SEED_IDS = [EPADS_SEED_ID, EPADS_BP_FIX_ID]
+// 5 Dec 2026, Consultant, Emergency posting. Times are 09:15 & 09:16 (IV drip)
+// and 09:14 & 09:15 (venepuncture); the log stores the date only, so both
+// attempts for each skill share 2026-12-05 and are distinguished by count.
+export const EPADS_DEC5B_ID = 'epads-2026-12-05b'
+export const EPADS_DEC5B_ATTEMPTS = [
+  { skillId: 'iv-drip', date: '2026-12-05', supervisor: 'Consultant' },
+  { skillId: 'iv-drip', date: '2026-12-05', supervisor: 'Consultant' },
+  { skillId: 'venepuncture', date: '2026-12-05', supervisor: 'Consultant' },
+  { skillId: 'venepuncture', date: '2026-12-05', supervisor: 'Consultant' },
+]
+
+export const SEED_IDS = [EPADS_SEED_ID, EPADS_BP_FIX_ID, EPADS_DEC5B_ID]
 
 export function snapshotAttempts() {
   const attempts = {}
@@ -115,6 +126,10 @@ export function normalizeDate(value) {
   return s
 }
 
+export function seedMatchKey(date, supervisor) {
+  return `${normalizeDate(date)}|${String(supervisor || '').trim()}`
+}
+
 export function mergeSeedAttempts(attempts, seedEntries) {
   const next = {}
   for (const [id, rows] of Object.entries(attempts || {})) {
@@ -131,28 +146,30 @@ export function mergeSeedAttempts(attempts, seedEntries) {
     if (!next[skillId]) next[skillId] = []
     const rows = next[skillId]
 
-    const existingByDate = {}
+    const existingByKey = {}
     for (const row of rows) {
       if (!row.done) continue
       const date = normalizeDate(row.date)
       if (!date) continue
-      existingByDate[date] = (existingByDate[date] || 0) + 1
+      const key = seedMatchKey(date, row.supervisor)
+      existingByKey[key] = (existingByKey[key] || 0) + 1
     }
 
-    const neededByDate = {}
+    const neededByKey = {}
     const samples = {}
     for (const entry of entries) {
       const date = normalizeDate(entry.date)
-      neededByDate[date] = (neededByDate[date] || 0) + 1
-      if (!samples[date]) samples[date] = entry
+      const key = seedMatchKey(date, entry.supervisor)
+      neededByKey[key] = (neededByKey[key] || 0) + 1
+      if (!samples[key]) samples[key] = { ...entry, date }
     }
 
-    for (const [date, needed] of Object.entries(neededByDate)) {
-      const have = existingByDate[date] || 0
+    for (const [key, needed] of Object.entries(neededByKey)) {
+      const have = existingByKey[key] || 0
       const toAdd = Math.max(0, needed - have)
-      const entry = samples[date]
+      const entry = samples[key]
       for (let n = 0; n < toAdd; n += 1) {
-        const added = { done: true, date, supervisor: entry.supervisor || '' }
+        const added = { done: true, date: entry.date, supervisor: entry.supervisor || '' }
         const idx = rows.findIndex((row) => !row.done)
         if (idx === -1) rows.push(added)
         else rows[idx] = added
@@ -200,6 +217,7 @@ export function relocateVitalsToBp(attempts, move = VITALS_RELOCATE) {
 export const SEEDS = [
   { id: EPADS_SEED_ID, attempts: EPADS_ATTEMPTS },
   { id: EPADS_BP_FIX_ID, apply: relocateVitalsToBp },
+  { id: EPADS_DEC5B_ID, attempts: EPADS_DEC5B_ATTEMPTS },
 ]
 
 export function applySeed(attempts, seed) {
