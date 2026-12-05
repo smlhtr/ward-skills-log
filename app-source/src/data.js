@@ -1,6 +1,8 @@
 export const SNAPSHOT_DATE = '2026-10-02'
 export const SNAPSHOT_LABEL = '2 Oct 2026'
 export const OTHER_COMPLETED = 3
+export const EPADS_SEED_ID = 'epads-2026-12-05'
+export const BASELINE_LABEL = '2 Oct 2026 + ePADS 23 Nov–2 Dec 2026'
 
 export const SECTIONS = [
   'Bedside basics & monitoring',
@@ -55,6 +57,28 @@ export const OTHER_SKILLS = [
   { id: 'other-ppe', section: 'Other procedure skills (no target)', name: 'Personal Protective Equipment (gown, glove, mask)' },
 ]
 
+// 13 ePADS attempts from 23 Nov to 2 Dec 2026. Supervisor is the role only.
+// "Measurement of vital signs" is mapped to the closest existing skill by name:
+// "Measuring of vital signs and APGAR score" (other, no target). It is not
+// counted in the 56 target attempts. Blood pressure is a separate target skill.
+export const EPADS_ATTEMPTS = [
+  { skillId: 'iv-cannulation', date: '2026-11-23', supervisor: 'Associate (Prof/Consultant)' },
+  { skillId: 'iv-cannulation', date: '2026-11-23', supervisor: 'Associate (Prof/Consultant)' },
+  { skillId: 'catheter-f', date: '2026-11-25', supervisor: 'Nurse' },
+  { skillId: 'ecg', date: '2026-11-25', supervisor: 'Nurse' },
+  { skillId: 'blood-culture', date: '2026-11-25', supervisor: 'Medical Officer' },
+  { skillId: 'venepuncture', date: '2026-11-29', supervisor: 'Consultant' },
+  { skillId: 'venepuncture', date: '2026-11-29', supervisor: 'Consultant' },
+  { skillId: 'im', date: '2026-11-29', supervisor: 'Consultant' },
+  { skillId: 'other-apgar', date: '2026-11-29', supervisor: 'Consultant' },
+  { skillId: 'venepuncture', date: '2026-11-30', supervisor: 'Consultant' },
+  { skillId: 'ecg', date: '2026-11-30', supervisor: 'Consultant' },
+  { skillId: 'iv-drip', date: '2026-11-30', supervisor: 'Consultant' },
+  { skillId: 'wound', date: '2026-12-02', supervisor: 'Associate' },
+]
+
+export const SEEDS = [{ id: EPADS_SEED_ID, attempts: EPADS_ATTEMPTS }]
+
 export function snapshotAttempts() {
   const attempts = {}
   for (const skill of TARGET_SKILLS) {
@@ -70,6 +94,114 @@ export function snapshotAttempts() {
   return attempts
 }
 
+export function normalizeDate(value) {
+  if (!value) return ''
+  const s = String(value).trim()
+  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (iso) return iso[1]
+  const dmy = s.match(/^(\d{1,2})[/.\\-](\d{1,2})[/.\\-](\d{4})$/)
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`
+  }
+  return s
+}
+
+export function mergeSeedAttempts(attempts, seedEntries) {
+  const next = {}
+  for (const [id, rows] of Object.entries(attempts || {})) {
+    next[id] = (rows || []).map((row) => ({ ...row }))
+  }
+
+  const bySkill = new Map()
+  for (const entry of seedEntries) {
+    if (!bySkill.has(entry.skillId)) bySkill.set(entry.skillId, [])
+    bySkill.get(entry.skillId).push(entry)
+  }
+
+  for (const [skillId, entries] of bySkill) {
+    if (!next[skillId]) next[skillId] = []
+    const rows = next[skillId]
+
+    const existingByDate = {}
+    for (const row of rows) {
+      if (!row.done) continue
+      const date = normalizeDate(row.date)
+      if (!date) continue
+      existingByDate[date] = (existingByDate[date] || 0) + 1
+    }
+
+    const neededByDate = {}
+    const samples = {}
+    for (const entry of entries) {
+      const date = normalizeDate(entry.date)
+      neededByDate[date] = (neededByDate[date] || 0) + 1
+      if (!samples[date]) samples[date] = entry
+    }
+
+    for (const [date, needed] of Object.entries(neededByDate)) {
+      const have = existingByDate[date] || 0
+      const toAdd = Math.max(0, needed - have)
+      const entry = samples[date]
+      for (let n = 0; n < toAdd; n += 1) {
+        const added = { done: true, date, supervisor: entry.supervisor || '' }
+        const idx = rows.findIndex((row) => !row.done)
+        if (idx === -1) rows.push(added)
+        else rows[idx] = added
+      }
+    }
+  }
+
+  return next
+}
+
+export function applyPendingSeeds(state, seeds = SEEDS) {
+  let attempts = state.attempts
+  const applied = Array.isArray(state.appliedSeeds) ? [...state.appliedSeeds] : []
+  let changed = false
+  for (const seed of seeds) {
+    if (applied.includes(seed.id)) continue
+    attempts = mergeSeedAttempts(attempts, seed.attempts)
+    applied.push(seed.id)
+    changed = true
+  }
+  return {
+    theme: state.theme,
+    attempts,
+    appliedSeeds: applied,
+    changed,
+  }
+}
+
+export function baselineAttempts() {
+  let attempts = snapshotAttempts()
+  for (const seed of SEEDS) {
+    attempts = mergeSeedAttempts(attempts, seed.attempts)
+  }
+  return attempts
+}
+
+export function defaultState(theme = 'dark') {
+  return {
+    theme,
+    attempts: baselineAttempts(),
+    appliedSeeds: SEEDS.map((seed) => seed.id),
+  }
+}
+
+export function countTargetDone(attempts) {
+  let done = 0
+  for (const skill of TARGET_SKILLS) {
+    done += (attempts[skill.id] || []).filter((row) => row.done).length
+  }
+  return done
+}
+
+export function countSkillDone(attempts, skillId) {
+  return (attempts[skillId] || []).filter((row) => row.done).length
+}
+
 export const TARGET_TOTAL = TARGET_SKILLS.reduce((n, s) => n + s.target, 0)
 export const SNAPSHOT_DONE = TARGET_SKILLS.reduce((n, s) => n + s.achieved, 0)
 export const SNAPSHOT_LEFT = TARGET_TOTAL - SNAPSHOT_DONE
+export const BASELINE_DONE = countTargetDone(baselineAttempts())
+export const BASELINE_LEFT = TARGET_TOTAL - BASELINE_DONE

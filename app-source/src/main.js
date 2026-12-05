@@ -3,20 +3,18 @@ import {
   TARGET_SKILLS,
   OTHER_SKILLS,
   SECTIONS,
-  snapshotAttempts,
+  defaultState,
+  applyPendingSeeds,
   TARGET_TOTAL,
-  SNAPSHOT_DONE,
-  SNAPSHOT_LEFT,
+  BASELINE_DONE,
+  BASELINE_LEFT,
+  BASELINE_LABEL,
   SNAPSHOT_LABEL,
   OTHER_COMPLETED,
 } from './data.js'
 
 const STORAGE_KEY = 'ward-skills-log-v1'
 const ALL_SKILLS = [...TARGET_SKILLS, ...OTHER_SKILLS.map((s) => ({ ...s, target: 0, achieved: 0, other: true }))]
-
-function defaultState() {
-  return { theme: 'dark', attempts: snapshotAttempts() }
-}
 
 function loadState() {
   try {
@@ -25,10 +23,19 @@ function loadState() {
     const data = JSON.parse(raw)
     if (!data || typeof data !== 'object' || !data.attempts) return defaultState()
     const base = defaultState()
-    return {
+    const loaded = {
       theme: data.theme === 'light' ? 'light' : 'dark',
       attempts: { ...base.attempts, ...data.attempts },
+      appliedSeeds: Array.isArray(data.appliedSeeds) ? data.appliedSeeds : [],
     }
+    const migrated = applyPendingSeeds(loaded)
+    const state = {
+      theme: migrated.theme,
+      attempts: migrated.attempts,
+      appliedSeeds: migrated.appliedSeeds,
+    }
+    if (migrated.changed) saveState(state)
+    return state
   } catch {
     return defaultState()
   }
@@ -92,7 +99,7 @@ function render() {
     <header class="topbar">
       <div>
         <h1>Ward Skills Log</h1>
-        <div class="sub">Status snapshot ${SNAPSHOT_LABEL} · ${SNAPSHOT_DONE} of ${TARGET_TOTAL} logged, ${SNAPSHOT_LEFT} left</div>
+        <div class="sub">Baseline ${BASELINE_LABEL} · ${BASELINE_DONE} of ${TARGET_TOTAL} logged, ${BASELINE_LEFT} left</div>
       </div>
       <button class="icon-btn" id="theme-btn" aria-label="Toggle dark mode" title="Toggle dark mode">${state.theme === 'dark' ? '☀' : '☽'}</button>
     </header>
@@ -127,7 +134,7 @@ function render() {
     <div class="actions">
       <button class="btn primary" id="export-btn">Export JSON</button>
       <button class="btn" id="import-btn">Import JSON</button>
-      <button class="btn danger" id="reset-btn">Reset to ${SNAPSHOT_LABEL} snapshot</button>
+      <button class="btn danger" id="reset-btn">Reset to baseline</button>
     </div>
     <input id="import-file" type="file" accept="application/json,.json" hidden />
   `
@@ -165,10 +172,9 @@ function render() {
   document.getElementById('import-btn').onclick = () => document.getElementById('import-file').click()
   document.getElementById('import-file').onchange = importJson
   document.getElementById('reset-btn').onclick = () => {
-    if (confirm(`Reset all ticks, dates and supervisors to the ${SNAPSHOT_LABEL} snapshot?`)) {
+    if (confirm(`Reset all ticks, dates and supervisors to the ${BASELINE_LABEL} baseline? Later ticks will be cleared; the ePADS entries stay.`)) {
       const theme = state.theme
-      state = defaultState()
-      state.theme = theme
+      state = defaultState(theme)
       saveState(state)
       render()
     }
@@ -230,10 +236,15 @@ function importJson(e) {
     try {
       const data = JSON.parse(reader.result)
       if (!data?.attempts) throw new Error('Missing attempts')
-      const next = defaultState()
-      next.theme = data.theme === 'light' ? 'light' : state.theme
+      const next = defaultState(data.theme === 'light' ? 'light' : state.theme)
       next.attempts = { ...next.attempts, ...data.attempts }
-      state = next
+      next.appliedSeeds = Array.isArray(data.appliedSeeds) ? data.appliedSeeds : []
+      const migrated = applyPendingSeeds(next)
+      state = {
+        theme: migrated.theme,
+        attempts: migrated.attempts,
+        appliedSeeds: migrated.appliedSeeds,
+      }
       saveState(state)
       setTheme(state.theme)
       render()
