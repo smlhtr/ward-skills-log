@@ -58,9 +58,8 @@ export const OTHER_SKILLS = [
 ]
 
 // 13 ePADS attempts from 23 Nov to 2 Dec 2026. Supervisor is the role only.
-// "Measurement of vital signs" is mapped to the closest existing skill by name:
-// "Measuring of vital signs and APGAR score" (other, no target). It is not
-// counted in the 56 target attempts. Blood pressure is a separate target skill.
+// "Measurement of vital signs, b..." on 29 Nov is orthostatic / postural BP,
+// so it belongs under Blood pressure (include postural BP), not APGAR.
 export const EPADS_ATTEMPTS = [
   { skillId: 'iv-cannulation', date: '2026-11-23', supervisor: 'Associate (Prof/Consultant)' },
   { skillId: 'iv-cannulation', date: '2026-11-23', supervisor: 'Associate (Prof/Consultant)' },
@@ -70,14 +69,24 @@ export const EPADS_ATTEMPTS = [
   { skillId: 'venepuncture', date: '2026-11-29', supervisor: 'Consultant' },
   { skillId: 'venepuncture', date: '2026-11-29', supervisor: 'Consultant' },
   { skillId: 'im', date: '2026-11-29', supervisor: 'Consultant' },
-  { skillId: 'other-apgar', date: '2026-11-29', supervisor: 'Consultant' },
+  { skillId: 'bp', date: '2026-11-29', supervisor: 'Consultant' },
   { skillId: 'venepuncture', date: '2026-11-30', supervisor: 'Consultant' },
   { skillId: 'ecg', date: '2026-11-30', supervisor: 'Consultant' },
   { skillId: 'iv-drip', date: '2026-11-30', supervisor: 'Consultant' },
   { skillId: 'wound', date: '2026-12-02', supervisor: 'Associate' },
 ]
 
-export const SEEDS = [{ id: EPADS_SEED_ID, attempts: EPADS_ATTEMPTS }]
+// First publish (5 Dec morning) wrongly put the 29 Nov vitals attempt on APGAR.
+// Phones that already ran epads-2026-12-05 need this follow-up to move it.
+export const EPADS_BP_FIX_ID = 'epads-2026-12-05-bp'
+export const VITALS_RELOCATE = {
+  fromSkillId: 'other-apgar',
+  toSkillId: 'bp',
+  date: '2026-11-29',
+  supervisor: 'Consultant',
+}
+
+export const SEED_IDS = [EPADS_SEED_ID, EPADS_BP_FIX_ID]
 
 export function snapshotAttempts() {
   const attempts = {}
@@ -154,13 +163,57 @@ export function mergeSeedAttempts(attempts, seedEntries) {
   return next
 }
 
+export function copyAttempts(attempts) {
+  const next = {}
+  for (const [id, rows] of Object.entries(attempts || {})) {
+    next[id] = (rows || []).map((row) => ({ ...row }))
+  }
+  return next
+}
+
+function isSeededVitalsRow(row, move = VITALS_RELOCATE) {
+  if (!row || !row.done) return false
+  if (normalizeDate(row.date) !== move.date) return false
+  return String(row.supervisor || '').trim() === move.supervisor
+}
+
+// Move the first-seed 29 Nov Consultant vitals tick off APGAR onto Blood pressure.
+// Only removes a row that matches that seeded date and supervisor; leaves any other ticks.
+export function relocateVitalsToBp(attempts, move = VITALS_RELOCATE) {
+  const next = copyAttempts(attempts)
+  const fromRows = next[move.fromSkillId] || []
+  const idx = fromRows.findIndex((row) => isSeededVitalsRow(row, move))
+  if (idx !== -1) {
+    fromRows.splice(idx, 1)
+    if (fromRows.length === 0) {
+      fromRows.push({ done: false, date: '', supervisor: '' })
+    }
+    next[move.fromSkillId] = fromRows
+  }
+  return mergeSeedAttempts(next, [{
+    skillId: move.toSkillId,
+    date: move.date,
+    supervisor: move.supervisor,
+  }])
+}
+
+export const SEEDS = [
+  { id: EPADS_SEED_ID, attempts: EPADS_ATTEMPTS },
+  { id: EPADS_BP_FIX_ID, apply: relocateVitalsToBp },
+]
+
+export function applySeed(attempts, seed) {
+  if (typeof seed.apply === 'function') return seed.apply(attempts)
+  return mergeSeedAttempts(attempts, seed.attempts || [])
+}
+
 export function applyPendingSeeds(state, seeds = SEEDS) {
   let attempts = state.attempts
   const applied = Array.isArray(state.appliedSeeds) ? [...state.appliedSeeds] : []
   let changed = false
   for (const seed of seeds) {
     if (applied.includes(seed.id)) continue
-    attempts = mergeSeedAttempts(attempts, seed.attempts)
+    attempts = applySeed(attempts, seed)
     applied.push(seed.id)
     changed = true
   }
@@ -175,7 +228,7 @@ export function applyPendingSeeds(state, seeds = SEEDS) {
 export function baselineAttempts() {
   let attempts = snapshotAttempts()
   for (const seed of SEEDS) {
-    attempts = mergeSeedAttempts(attempts, seed.attempts)
+    attempts = applySeed(attempts, seed)
   }
   return attempts
 }

@@ -7,11 +7,13 @@ import {
   BASELINE_DONE,
   BASELINE_LEFT,
   EPADS_SEED_ID,
+  EPADS_BP_FIX_ID,
   EPADS_ATTEMPTS,
   snapshotAttempts,
   baselineAttempts,
   mergeSeedAttempts,
   applyPendingSeeds,
+  relocateVitalsToBp,
   defaultState,
   countTargetDone,
   countSkillDone,
@@ -26,6 +28,16 @@ function datesOf(attempts, skillId) {
 
 function skillById(id) {
   return TARGET_SKILLS.find((s) => s.id === id)
+}
+
+// Recreate the 5 Dec morning first-seed mapping, which put vitals on APGAR.
+function firstSeedWrongAttempts() {
+  const wrong = EPADS_ATTEMPTS.map((entry) => (
+    entry.skillId === 'bp'
+      ? { ...entry, skillId: 'other-apgar' }
+      : { ...entry }
+  ))
+  return mergeSeedAttempts(snapshotAttempts(), wrong)
 }
 
 let passed = 0
@@ -47,14 +59,14 @@ test('2 Oct snapshot still has 14 of 56', () => {
   assert.equal(countTargetDone(snapshotAttempts()), 14)
 })
 
-test('fresh baseline is 26 of 56 (12 target ePADS + original 14)', () => {
+test('fresh baseline is 27 of 56 (13 target ePADS + original 14)', () => {
   const attempts = baselineAttempts()
-  assert.equal(BASELINE_DONE, 26)
-  assert.equal(BASELINE_LEFT, 30)
-  assert.equal(countTargetDone(attempts), 26)
+  assert.equal(BASELINE_DONE, 27)
+  assert.equal(BASELINE_LEFT, 29)
+  assert.equal(countTargetDone(attempts), 27)
   assert.equal(EPADS_ATTEMPTS.length, 13)
-  // vital signs is an other-skill, so 13 ePADS - 1 other = 12 target
-  assert.equal(countSkillDone(attempts, 'other-apgar'), 1)
+  assert.equal(countSkillDone(attempts, 'other-apgar'), 0)
+  assert.equal(countSkillDone(attempts, 'bp'), 1)
 })
 
 test('fresh baseline maps each ePADS entry onto the right skill, date and role', () => {
@@ -110,12 +122,13 @@ test('fresh baseline maps each ePADS entry onto the right skill, date and role',
   ].sort())
   assert.equal(countSkillDone(a, 'wound'), 2)
 
-  assert.deepEqual(datesOf(a, 'other-apgar'), ['2026-11-29|Consultant'])
+  assert.deepEqual(datesOf(a, 'bp'), ['2026-11-29|Consultant'])
+  assert.equal(countSkillDone(a, 'other-apgar'), 0)
 })
 
-test('skills newly Met on a fresh load: female catheter, ECG, blood culture, venepuncture, IM', () => {
+test('skills newly Met on a fresh load include Blood pressure', () => {
   const a = baselineAttempts()
-  const newly = ['catheter-f', 'ecg', 'blood-culture', 'venepuncture', 'im']
+  const newly = ['catheter-f', 'ecg', 'blood-culture', 'venepuncture', 'im', 'bp']
   for (const id of newly) {
     const skill = skillById(id)
     assert.ok(countSkillDone(a, id) >= skill.target, `${id} should be met`)
@@ -124,16 +137,15 @@ test('skills newly Met on a fresh load: female catheter, ECG, blood culture, ven
   assert.equal(countSkillDone(a, 'iv-cannulation') < skillById('iv-cannulation').target, true)
   assert.equal(countSkillDone(a, 'iv-drip') < skillById('iv-drip').target, true)
   assert.equal(countSkillDone(a, 'wound') < skillById('wound').target, true)
-  assert.equal(countSkillDone(a, 'bp'), 0)
 })
 
-test('defaultState already has the seed marked applied', () => {
+test('defaultState already has both seeds marked applied', () => {
   const state = defaultState()
-  assert.deepEqual(state.appliedSeeds, [EPADS_SEED_ID])
-  assert.equal(countTargetDone(state.attempts), 26)
+  assert.deepEqual(state.appliedSeeds, [EPADS_SEED_ID, EPADS_BP_FIX_ID])
+  assert.equal(countTargetDone(state.attempts), 27)
   const again = applyPendingSeeds(state)
   assert.equal(again.changed, false)
-  assert.equal(countTargetDone(again.attempts), 26)
+  assert.equal(countTargetDone(again.attempts), 27)
 })
 
 test('migration on pre-existing 2 Oct-only state matches a fresh baseline', () => {
@@ -146,16 +158,74 @@ test('migration on pre-existing 2 Oct-only state matches a fresh baseline', () =
   const migrated = applyPendingSeeds(old)
   assert.equal(migrated.changed, true)
   assert.equal(migrated.theme, 'light')
-  assert.deepEqual(migrated.appliedSeeds, [EPADS_SEED_ID])
-  assert.equal(countTargetDone(migrated.attempts), 26)
+  assert.deepEqual(migrated.appliedSeeds, [EPADS_SEED_ID, EPADS_BP_FIX_ID])
+  assert.equal(countTargetDone(migrated.attempts), 27)
   assert.deepEqual(datesOf(migrated.attempts, 'ecg').sort(), datesOf(baselineAttempts(), 'ecg').sort())
-  assert.deepEqual(datesOf(migrated.attempts, 'other-apgar'), datesOf(baselineAttempts(), 'other-apgar'))
+  assert.deepEqual(datesOf(migrated.attempts, 'bp'), datesOf(baselineAttempts(), 'bp'))
+  assert.equal(countSkillDone(migrated.attempts, 'other-apgar'), 0)
 
   const second = applyPendingSeeds(migrated)
   assert.equal(second.changed, false)
-  assert.equal(countTargetDone(second.attempts), 26)
+  assert.equal(countTargetDone(second.attempts), 27)
   assert.equal(countSkillDone(second.attempts, 'venepuncture'), 4)
   assert.equal(countSkillDone(second.attempts, 'iv-cannulation'), 3)
+  assert.equal(countSkillDone(second.attempts, 'bp'), 1)
+})
+
+test('follow-up moves the wrongly seeded 29 Nov APGAR tick onto Blood pressure', () => {
+  const wrong = firstSeedWrongAttempts()
+  assert.equal(countSkillDone(wrong, 'other-apgar'), 1)
+  assert.equal(countSkillDone(wrong, 'bp'), 0)
+  assert.equal(countTargetDone(wrong), 26)
+  assert.deepEqual(datesOf(wrong, 'other-apgar'), ['2026-11-29|Consultant'])
+
+  const migrated = applyPendingSeeds({
+    theme: 'dark',
+    attempts: wrong,
+    appliedSeeds: [EPADS_SEED_ID],
+  })
+  assert.equal(migrated.changed, true)
+  assert.deepEqual(migrated.appliedSeeds, [EPADS_SEED_ID, EPADS_BP_FIX_ID])
+  assert.equal(countTargetDone(migrated.attempts), 27)
+  assert.deepEqual(datesOf(migrated.attempts, 'bp'), ['2026-11-29|Consultant'])
+  assert.equal(countSkillDone(migrated.attempts, 'other-apgar'), 0)
+  assert.equal(countSkillDone(migrated.attempts, 'bp'), 1)
+  assert.ok(skillById('bp').target <= countSkillDone(migrated.attempts, 'bp'))
+
+  const again = applyPendingSeeds(migrated)
+  assert.equal(again.changed, false)
+  assert.equal(countTargetDone(again.attempts), 27)
+  assert.equal(countSkillDone(again.attempts, 'other-apgar'), 0)
+  assert.equal(countSkillDone(again.attempts, 'bp'), 1)
+})
+
+test('follow-up leaves a user APGAR tick on another date and does not overwrite a filled BP slot', () => {
+  const wrong = firstSeedWrongAttempts()
+  wrong['other-apgar'].push({ done: true, date: '2026-11-20', supervisor: 'Me' })
+  wrong.bp[0] = { done: true, date: '2026-11-18', supervisor: 'Me' }
+
+  const migrated = applyPendingSeeds({
+    attempts: wrong,
+    appliedSeeds: [EPADS_SEED_ID],
+  })
+  assert.deepEqual(datesOf(migrated.attempts, 'other-apgar'), ['2026-11-20|Me'])
+  assert.deepEqual(datesOf(migrated.attempts, 'bp').sort(), [
+    '2026-11-18|Me',
+    '2026-11-29|Consultant',
+  ].sort())
+  assert.deepEqual(migrated.attempts.bp[0], { done: true, date: '2026-11-18', supervisor: 'Me' })
+})
+
+test('follow-up does not double-add BP if that date is already present', () => {
+  const wrong = firstSeedWrongAttempts()
+  wrong.bp[0] = { done: true, date: '2026-11-29', supervisor: 'Consultant' }
+  const migrated = applyPendingSeeds({
+    attempts: wrong,
+    appliedSeeds: [EPADS_SEED_ID],
+  })
+  assert.equal(datesOf(migrated.attempts, 'bp').filter((row) => row.startsWith('2026-11-29|')).length, 1)
+  assert.equal(countSkillDone(migrated.attempts, 'bp'), 1)
+  assert.equal(countSkillDone(migrated.attempts, 'other-apgar'), 0)
 })
 
 test('does not double-add an attempt already present for the same skill and date', () => {
@@ -191,7 +261,6 @@ test('never overwrites a user tick; appends if all slots are already filled', ()
   const before = attempts.venepuncture.map((row) => ({ ...row }))
   const migrated = applyPendingSeeds({ attempts, appliedSeeds: [] })
   const rows = migrated.attempts.venepuncture
-  // original four ticks preserved
   for (let i = 0; i < 4; i += 1) {
     assert.deepEqual(rows[i], before[i])
   }
@@ -204,10 +273,11 @@ test('never overwrites a user tick; appends if all slots are already filled', ()
   assert.equal(countSkillDone(migrated.attempts, 'venepuncture'), 7)
 })
 
-test('mergeSeedAttempts does not mutate the input', () => {
+test('merge and relocate do not mutate the input', () => {
   const attempts = snapshotAttempts()
   const snapshot = JSON.stringify(attempts)
   mergeSeedAttempts(attempts, EPADS_ATTEMPTS)
+  relocateVitalsToBp(attempts)
   assert.equal(JSON.stringify(attempts), snapshot)
 })
 
