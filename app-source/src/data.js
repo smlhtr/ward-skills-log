@@ -97,7 +97,17 @@ export const EPADS_DEC5B_ATTEMPTS = [
   { skillId: 'venepuncture', date: '2026-12-05', supervisor: 'Consultant' },
 ]
 
-export const SEED_IDS = [EPADS_SEED_ID, EPADS_BP_FIX_ID, EPADS_DEC5B_ID]
+// 5 Dec 2026 afternoon, Medical Officer, Emergency posting.
+// Times are 14:32 (wound care, basic suturing) and 14:30 (IM injection);
+// the log stores the date only.
+export const EPADS_DEC5C_ID = 'epads-2026-12-05c'
+export const EPADS_DEC5C_ATTEMPTS = [
+  { skillId: 'wound', date: '2026-12-05', supervisor: 'Medical Officer' },
+  { skillId: 'suturing', date: '2026-12-05', supervisor: 'Medical Officer' },
+  { skillId: 'im', date: '2026-12-05', supervisor: 'Medical Officer' },
+]
+
+export const SEED_IDS = [EPADS_SEED_ID, EPADS_BP_FIX_ID, EPADS_DEC5B_ID, EPADS_DEC5C_ID]
 
 export function snapshotAttempts() {
   const attempts = {}
@@ -218,6 +228,7 @@ export const SEEDS = [
   { id: EPADS_SEED_ID, attempts: EPADS_ATTEMPTS },
   { id: EPADS_BP_FIX_ID, apply: relocateVitalsToBp },
   { id: EPADS_DEC5B_ID, attempts: EPADS_DEC5B_ATTEMPTS },
+  { id: EPADS_DEC5C_ID, attempts: EPADS_DEC5C_ATTEMPTS },
 ]
 
 export function applySeed(attempts, seed) {

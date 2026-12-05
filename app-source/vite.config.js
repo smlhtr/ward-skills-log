@@ -33,7 +33,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        cacheId: 'ward-skills-log-v4',
+        cacheId: 'ward-skills-log-v5',
         navigateFallback: `${base}index.html`,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
       },
